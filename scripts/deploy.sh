@@ -339,8 +339,11 @@ if ! safrochaind query bank balances "$KEY_ADDRESS" --node "$RPC_URL" --output j
 fi
 echo -e "${GREEN}RPC connection OK${NC}"
 
-# Use gas-prices instead of fixed fees (chain calculates fees automatically)
-GAS_PRICE="0.025${DENOM}"
+# Gas price: the "average" step of the chain config (testnet 0.025, mainnet
+# 0.075 usaf). Mainnet nodes refuse anything below 0.05 usaf, so a fixed
+# testnet price would bounce there. Override with GAS_PRICE=<amount><denom>.
+GAS_PRICE_AMOUNT=$(jq -r '.feeCurrencies[0].gasPriceStep.average // .gasPriceStep.average // 0.025' "$CHAIN_CONFIG")
+GAS_PRICE="${GAS_PRICE:-${GAS_PRICE_AMOUNT}${DENOM}}"
 
 # Upload in three explicit steps. The one-shot online path (`tx wasm store -y`)
 # can sign with account number 0 against Safrochain's public nodes, which
@@ -609,7 +612,7 @@ fi
 
 # Ensure GAS_PRICE is set (needed for migrate when we skipped build/upload)
 if [[ -z "${GAS_PRICE:-}" ]]; then
-    GAS_PRICE="0.025${DENOM}"
+    GAS_PRICE="$(jq -r '.feeCurrencies[0].gasPriceStep.average // .gasPriceStep.average // 0.025' "$CHAIN_CONFIG")${DENOM}"
 fi
 
 # --- MIGRATE: upgrade existing contract to new code ---
