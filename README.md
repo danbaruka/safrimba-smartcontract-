@@ -4,7 +4,7 @@
 [![CosmWasm](https://img.shields.io/badge/CosmWasm-1.5-blue.svg)](https://github.com/CosmWasm/cosmwasm)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-A CosmWasm smart contract implementing a digital tontine system on Safrochain. The contract manages all deposits, rules, and payouts automatically in the circle's chosen token (`usaf` native SAF or Noble IBC USDC).
+A CosmWasm smart contract implementing a digital tontine system on Safrochain. The contract manages all deposits, rules, and payouts automatically in the circle's chosen token (`usaf` native SAF or IBC USDC: Injective USDC on mainnet, Noble USDC on testnet).
 
 ## Table of contents
 
@@ -25,7 +25,7 @@ A CosmWasm smart contract implementing a digital tontine system on Safrochain. T
 - **Penalty System**: Late fees and penalties for missed payments
 - **Security Controls**: Emergency stop, arbitration, and pause/unpause functionality
 - **Transparent Tracking**: On-chain event logging for all operations
-- **Multi-Token Circles**: Native SAF (`usaf`) or Noble IBC USDC, fixed at creation via `denomination`
+- **Multi-Token Circles**: Native SAF (`usaf`) or IBC USDC (Injective USDC on mainnet since 0.5.2, Noble USDC on testnet), fixed at creation via `denomination`
 - **Pending Payout Model**: v2 credits payouts to `PENDING_PAYOUTS`; members call `Withdraw` to receive funds
 - **Platform Operations**: Creator rewards, dust sweep, and platform fee recovery on finalized circles
 

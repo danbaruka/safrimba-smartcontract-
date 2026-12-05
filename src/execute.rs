@@ -21,10 +21,16 @@ use crate::state::{
 const MAX_MEMBERS_CAP: u32 = 100;
 const MAX_TOTAL_CYCLES_CAP: u32 = 120;
 const SAF_DENOM: &str = "usaf";
-const USDC_DENOM_TESTNET: &str =
+/// Testnet USDC: Noble `uusdc` over IBC (testnet has no Injective USDC).
+pub(crate) const USDC_DENOM_TESTNET: &str =
     "ibc/FC6C34533ECF1AAD296E41A70D8F16089E90D436904B56EDE19342D6DE172B82";
-const USDC_DENOM_MAINNET: &str =
-    "ibc/8E27BA2D5493AF5636760E354E46004562C46AB7EC0CC4C1CA14E9E20E2545B5";
+/// Mainnet USDC: Injective USDC over IBC,
+/// trace `transfer/channel-2/erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a`
+/// (channel-2 ↔ injective-1). Since 0.5.2 this replaces Noble USDC
+/// (`ibc/8E27BA2D…2545B5`) for new circles; existing circles keep the denom
+/// they were created with.
+pub(crate) const USDC_DENOM_MAINNET: &str =
+    "ibc/1E180C085A3A2688CDF2A781E5990BE8AA92CE69CB62A8CC6BB9F5EE17DD5C38";
 
 pub fn execute(
     deps: DepsMut,

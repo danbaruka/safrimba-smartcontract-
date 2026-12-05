@@ -28,7 +28,8 @@ pub enum ExecuteMsg {
         min_members_required: u32,
         invite_only: bool,
         contribution_amount: Uint128,
-        /// `"usaf"` (default) or the allow-listed Noble USDC IBC denom of the network.
+        /// `"usaf"` (default) or the allow-listed USDC IBC denom of the network
+        /// (Injective USDC on mainnet, Noble USDC on testnet).
         #[serde(skip_serializing_if = "Option::is_none")]
         denomination: Option<String>,
         /// Basis points of the original lock forfeited on ejection / exit.
