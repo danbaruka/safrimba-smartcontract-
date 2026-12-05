@@ -1,12 +1,122 @@
+use std::fmt;
+use std::marker::PhantomData;
+
 use cosmwasm_std::{Addr, Timestamp, Uint128};
 use cw_storage_plus::{Item, Map};
 use schemars::JsonSchema;
+use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 
 /// Settlement engine generation stored on every circle created by this code.
 /// v5 = time-driven, lazily-settled, push-payout engine ("clockwork").
 pub const ENGINE_VERSION: u8 = 5;
 
+/// Value `#[derive(Deserialize)]` gives a field the JSON object lacks: its
+/// default under `#[serde(default)]`, otherwise whatever the type decodes from
+/// serde's missing-field deserializer (`None` for an `Option`, the "missing
+/// field" error for anything else).
+macro_rules! circle_missing_field {
+    ($error:ty, $field:ident, $ty:ty; #[serde(default)] $($tail:tt)*) => {
+        Ok::<$ty, $error>(Default::default())
+    };
+    ($error:ty, $field:ident, $ty:ty; #[serde(default, $($rest:tt)*)] $($tail:tt)*) => {
+        Ok::<$ty, $error>(Default::default())
+    };
+    ($error:ty, $field:ident, $ty:ty; #[serde(default = $($rest:tt)*)] $($tail:tt)*) => {
+        compile_error!("circle_struct!: `default = \"...\"` is not supported")
+    };
+    ($error:ty, $field:ident, $ty:ty; #[$($attr:tt)*] $($tail:tt)*) => {
+        circle_missing_field!($error, $field, $ty; $($tail)*)
+    };
+    ($error:ty, $field:ident, $ty:ty;) => {
+        <$ty as Deserialize>::deserialize(MissingField::<$error>::new(stringify!($field)))
+    };
+}
+
+/// Declares [`Circle`] and its decoder from one field list, so they cannot
+/// drift apart.
+///
+/// wasmd 0.54 refuses to store a contract with a function that declares more
+/// than 100 wasm locals. `#[derive(Deserialize)]` keeps one accumulator per
+/// field alive until the whole object is read, and with 70 fields that takes
+/// about 150 locals. This decoder writes each value straight into a `Circle`
+/// held in memory, so its functions stay small.
+///
+/// It decodes a JSON object exactly as the derive would: field names as
+/// written, `#[serde(default)]` (alone or first in the attribute), `None` for a
+/// missing `Option`, the "missing field" and "duplicate field" errors, unknown
+/// keys ignored. Other decoding attributes (`rename`, `alias`, `with`,
+/// `default = "..."`) are not supported; `tests/circle_codec.rs` pins the
+/// format.
+macro_rules! circle_struct {
+    (
+        $(#[$meta:meta])*
+        pub struct Circle {
+            $( $(#[$($field_attr:tt)*])* pub $field:ident: $ty:ty, )*
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+        pub struct Circle {
+            $( $(#[$($field_attr)*])* pub $field: $ty, )*
+        }
+
+        const CIRCLE_FIELDS: &[&str] = &[$(stringify!($field)),*];
+        const CIRCLE_FIELD_COUNT: usize = CIRCLE_FIELDS.len();
+
+        impl Circle {
+            /// Starting value of the decoder. Every field is then either read
+            /// from the object or given its missing-field value, or decoding
+            /// fails, so these values never escape.
+            fn placeholder() -> Self {
+                Circle { $( $field: Placeholder::placeholder(), )* }
+            }
+
+            /// Reads the value of `key` into its field; unknown keys are skipped.
+            #[inline(never)]
+            fn read_field<'de, A: de::MapAccess<'de>>(
+                &mut self,
+                key: &str,
+                seen: &mut [bool; CIRCLE_FIELD_COUNT],
+                map: &mut A,
+            ) -> Result<(), A::Error> {
+                let mut index = 0;
+                $(
+                    if key == stringify!($field) {
+                        if seen[index] {
+                            return Err(de::Error::duplicate_field(stringify!($field)));
+                        }
+                        seen[index] = true;
+                        self.$field = map.next_value()?;
+                        return Ok(());
+                    }
+                    index += 1;
+                )*
+                debug_assert_eq!(index, CIRCLE_FIELD_COUNT);
+                map.next_value::<de::IgnoredAny>()?;
+                Ok(())
+            }
+
+            /// Gives every field the object did not contain its missing-field
+            /// value, in declaration order (the first error wins, as with the
+            /// derive).
+            #[inline(never)]
+            fn fill_missing<E: de::Error>(&mut self, seen: &[bool; CIRCLE_FIELD_COUNT]) -> Result<(), E> {
+                let mut index = 0;
+                $(
+                    if !seen[index] {
+                        self.$field = circle_missing_field!(E, $field, $ty; $(#[$($field_attr)*])*)?;
+                    }
+                    index += 1;
+                )*
+                debug_assert_eq!(index, CIRCLE_FIELD_COUNT);
+                Ok(())
+            }
+        }
+    };
+}
+
+circle_struct! {
 /// On-chain circle aggregate.
 ///
 /// The field set is a strict superset of the v4 wire format so existing
@@ -17,7 +127,6 @@ pub const ENGINE_VERSION: u8 = 5;
 ///     are absolute **round** indexes (1-based);
 ///   * a **cycle** is one full rotation = `members_at_start` rounds;
 ///     `total_cycles` counts rotations.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 pub struct Circle {
     // General Information
     pub circle_id: u64,
@@ -166,6 +275,110 @@ pub struct Circle {
     /// they put into the cycle and what they received from it.
     #[serde(default)]
     pub comp_pool: Uint128,
+}
+}
+
+impl<'de> Deserialize<'de> for Circle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_struct("Circle", CIRCLE_FIELDS, CircleVisitor)
+    }
+}
+
+struct CircleVisitor;
+
+impl<'de> de::Visitor<'de> for CircleVisitor {
+    type Value = Circle;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("struct Circle")
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Circle, A::Error> {
+        let mut circle = Circle::placeholder();
+        let mut seen = [false; CIRCLE_FIELD_COUNT];
+        while let Some(key) = map.next_key::<String>()? {
+            circle.read_field(&key, &mut seen, &mut map)?;
+        }
+        circle.fill_missing::<A::Error>(&seen)?;
+        Ok(circle)
+    }
+}
+
+/// serde's missing-field deserializer (private in serde): `None` for an
+/// `Option`, the "missing field" error for any other type.
+struct MissingField<E> {
+    field: &'static str,
+    error: PhantomData<E>,
+}
+
+impl<E> MissingField<E> {
+    fn new(field: &'static str) -> Self {
+        MissingField {
+            field,
+            error: PhantomData,
+        }
+    }
+}
+
+impl<'de, E: de::Error> Deserializer<'de> for MissingField<E> {
+    type Error = E;
+
+    fn deserialize_any<V: de::Visitor<'de>>(self, _visitor: V) -> Result<V::Value, E> {
+        Err(E::missing_field(self.field))
+    }
+
+    fn deserialize_option<V: de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+        visitor.visit_none()
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+/// Starting value of a field in [`Circle::placeholder`].
+trait Placeholder {
+    fn placeholder() -> Self;
+}
+
+impl<T> Placeholder for Option<T> {
+    fn placeholder() -> Self {
+        None
+    }
+}
+
+impl<T> Placeholder for Vec<T> {
+    fn placeholder() -> Self {
+        Vec::new()
+    }
+}
+
+macro_rules! placeholders {
+    ($($ty:ty => $value:expr,)*) => {
+        $(impl Placeholder for $ty {
+            fn placeholder() -> Self {
+                $value
+            }
+        })*
+    };
+}
+
+placeholders! {
+    bool => false,
+    u8 => 0,
+    u32 => 0,
+    u64 => 0,
+    String => String::new(),
+    Addr => Addr::unchecked(""),
+    Timestamp => Timestamp::from_nanos(0),
+    Uint128 => Uint128::zero(),
+    CircleStatus => CircleStatus::Draft,
+    Visibility => Visibility::Private,
+    PayoutOrderType => PayoutOrderType::RandomOrder,
+    RefundMode => RefundMode::FullRefund,
+    EjectionPolicy => EjectionPolicy::AutoAndAdmin,
 }
 
 impl Circle {

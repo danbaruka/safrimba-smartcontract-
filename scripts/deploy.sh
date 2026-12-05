@@ -90,7 +90,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 CHAIN_CONFIG="$CONTRACT_DIR/chain/$NETWORK/safrochain.json"
-FRONTEND_DIR="$CONTRACT_DIR/../safrimba-frontend"
+# Frontend checkout whose chain config (and .env.local) step 4/5 update.
+FRONTEND_DIR="${FRONTEND_DIR:-$CONTRACT_DIR/../safrimba-frontend}"
 WASM_FILE="$CONTRACT_DIR/target/wasm32-unknown-unknown/release/safrimba_contract.wasm"
 OPTIMIZED_WASM="$CONTRACT_DIR/artifacts/safrimba_contract.wasm"
 
@@ -321,6 +322,14 @@ fi
 
 WASM_SIZE=$(du -h "$OPTIMIZED_WASM" | cut -f1)
 echo -e "WASM file size: ${YELLOW}$WASM_SIZE${NC}"
+
+# wasmd's static validation (e.g. at most 100 locals per function) would
+# otherwise only show up when the upload is simulated.
+if ! python3 "$SCRIPT_DIR/check_wasm_limits.py" "$OPTIMIZED_WASM"; then
+    echo -e "${RED}Error: the optimized wasm breaks the chain's static validation limits${NC}"
+    exit 1
+fi
+echo -e "sha256: ${YELLOW}$(shasum -a 256 "$OPTIMIZED_WASM" | cut -d' ' -f1)${NC}"
 
 # Upload contract
 echo -e "\n${GREEN}[3/4] Uploading contract to chain...${NC}"

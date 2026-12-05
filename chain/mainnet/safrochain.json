@@ -57,5 +57,6 @@
   },
   "features": ["cosmwasm", "ibc-transfer", "ibc-go"],
   "isTestnet": false,
-  "codeId": 7
+  "codeId": 24,
+  "codeApiVersion": 5
 }
